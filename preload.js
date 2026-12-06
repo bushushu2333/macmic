@@ -8,6 +8,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.on('asr-stream-error', listener);
     return () => ipcRenderer.removeListener('asr-stream-error', listener);
   },
+  onAsrStreamProgress: callback => {
+    const listener = (_event, value) => callback(value);
+    ipcRenderer.on('asr-stream-progress', listener);
+    return () => ipcRenderer.removeListener('asr-stream-progress', listener);
+  },
   getAsrSettings: () => ipcRenderer.invoke('get-asr-settings'),
   saveAsrSettings: settings => ipcRenderer.invoke('save-asr-settings', settings),
   startAsrStream: id => ipcRenderer.invoke('start-asr-stream', id),

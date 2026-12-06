@@ -69,12 +69,12 @@ class AsrManager {
     if (this.provider !== 'local') return { success: false, error: '豆包识别需要重新开始一次流式录音' };
     return this.local.transcribeAudio(data, options);
   }
-  async startStream(id) {
+  async startStream(id, onProgress) {
     if (this.provider !== 'doubao' || !this.serverReady) throw new Error('请先配置并启用豆包语音');
     if (!/^[a-zA-Z0-9-]{16,64}$/.test(id || '')) throw new Error('无效的录音会话');
     if (this.activeSession && this.activeSession !== id) throw new Error('已有录音正在进行');
     this.activeSession = id; this.streamError = null;
-    try { return await this.cloud.start(id); }
+    try { return await this.cloud.start(id, onProgress); }
     catch (error) { if (this.activeSession === id) this.activeSession = null; throw error; }
   }
   sendAudio(id, pcm) {

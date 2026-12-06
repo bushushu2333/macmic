@@ -37,7 +37,7 @@ function harness(options = {}) {
     async getAsrSettings() { return { provider: 'doubao', configured: options.configured !== false }; },
     async startAsrStream(id) { calls.order.push('start'); return options.deferConnect ? connect.promise : { success: true }; },
     sendAsrAudio(id, audio) { calls.order.push(`audio:${audio.byteLength}`); },
-    async finishAsrStream() { calls.order.push('finish'); return options.deferResult ? result.promise : { success: true, text: '原始内容', duration: 1 }; },
+    async finishAsrStream() { calls.order.push('finish'); return options.deferResult ? result.promise : { success: true, text: '原始内容', duration: 1, liveInput: options.liveInput }; },
     async cancelAsrStream(id) { calls.cancel.push(id); },
     async transcribeAudio() { throw new Error('Cloud must never use WAV transcription'); },
     async getSetting() { return true; }, async processText() { return { success: false }; },
@@ -87,6 +87,18 @@ function harness(options = {}) {
   test = harness(); test.toggle(); await until(() => test.state() === 'recording'); test.advance(); test.toggle(); await until(() => test.state() === 'done');
   test.error(); assert.equal(test.state(), 'done', 'errors arriving after a completed session must be ignored'); test.close();
   test = harness({ sampleRate: 48000 }); test.toggle(); await until(() => test.state() === 'error'); assert.equal(test.calls.order.length, 0); test.close();
+  test = harness({ liveInput: { complete: true } });
+  test.toggle(); await until(() => test.state() === 'recording'); test.advance(); test.toggle();
+  await until(() => test.state() === 'done');
+  assert.equal(test.calls.save.length, 1);
+  assert.equal(test.calls.paste.length, 0, 'do not paste a final duplicate after live input');
+  test.close();
+  test = harness({ liveInput: { complete: false } });
+  test.toggle(); await until(() => test.state() === 'recording'); test.advance(); test.toggle();
+  await until(() => test.state() === 'error');
+  assert.equal(test.calls.save[0].text, '原始内容', 'recover the transcript from history after focus loss');
+  assert.equal(test.calls.paste.length, 0, 'do not write into a newly focused input');
+  test.close();
   test = harness({ configured: false }); test.toggle(); await until(() => test.state() === 'error'); assert.equal(test.calls.order.length, 0); test.close();
   process.stdout.write('PASS: cloud late-start cancellation, permission cancellation, no stale audio/results, flush ordering, sample-rate guard, no WAV/MediaRecorder, immediate stream-error cleanup, raw fallback.\n');
 })().catch(error => { process.stderr.write(error.stack + '\n'); process.exitCode = 1; });

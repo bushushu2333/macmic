@@ -20,6 +20,9 @@ function harness(platform = 'win32', packaged = true) {
       if (name === 'node:child_process') return { spawn(executable, args, options) {
         const child = new EventEmitter();
         child.stdout = new EventEmitter(); child.killed = false;
+        child.stdin = new EventEmitter();
+        child.stdin.writable = true;
+        child.stdin.write = (data, done) => { child.lastInput = data; done(); };
         child.kill = () => { child.killed = true; };
         child.executable = executable; child.args = [...args]; child.options = options;
         children.push(child); return child;
@@ -65,4 +68,30 @@ h = harness('darwin', false); h.manager.start();
 assert.ok(h.children[0].executable.endsWith(path.join('native', 'bin', 'macmic-hotkey')));
 assert.deepEqual(h.children[0].args, []);
 h = harness('linux'); h.manager.start(); assert.equal(h.children.length, 0);
-console.log('PASS: native helper platform paths, parent ownership, stale status, watchdog, crash retry and shutdown.');
+async function testLiveInput() {
+  const live = harness();
+  live.manager.start();
+  const child = live.children[0];
+  live.send(child, { type: 'status', ready: true });
+  assert.equal(live.manager.supportsLiveInput(), false);
+  live.send(child, { type: 'status', ready: true, liveInput: true });
+  assert.equal(live.manager.supportsLiveInput(), true);
+
+  const open = live.manager.liveInput('open', 'test-stream');
+  assert.equal(child.lastInput, '1 open test-stream\n');
+  live.send(child, { type: 'input', request: 1, count: 1 });
+  assert.equal(await open, 1);
+  const target = live.manager.liveInput('target', 'test-stream');
+  live.send(child, { type: 'input', request: 2, target: '136:192' });
+  assert.equal(await target, '136:192');
+  const malformed = live.manager.liveInput('target', 'test-stream');
+  live.send(child, { type: 'input', request: 3, target: 'invalid' });
+  assert.equal(await malformed, null);
+  const inFlight = live.manager.liveInput('target', 'test-stream');
+  live.manager.stop();
+  assert.equal(await inFlight, null);
+  assert.equal(live.manager.supportsLiveInput(), false);
+}
+testLiveInput().then(() => {
+  console.log('PASS: native helper lifecycle, recovery, and live-input target replies.');
+}).catch(error => { console.error(error); process.exitCode = 1; });

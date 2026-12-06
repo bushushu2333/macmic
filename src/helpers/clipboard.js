@@ -201,6 +201,60 @@ class ClipboardManager {
     });
   }
 
+  async pasteLiveWindows(text, getTarget, signal) {
+    const target = await getTarget();
+    const match = /^(\d+):(\d+)$/.exec(target);
+    if (!match || signal.aborted) return 0;
+    const original = {};
+    const originalText = clipboard.readText();
+    const html = clipboard.readHTML();
+    const rtf = clipboard.readRTF();
+    const image = clipboard.readImage();
+    if (originalText) original.text = originalText;
+    if (html) original.html = html;
+    if (rtf) original.rtf = rtf;
+    if (!image.isEmpty()) original.image = image;
+    // Use the same SendKeys paste as completed dictation, with a focus check
+    // in the sending process immediately before injecting the clipboard shortcut.
+    const command = `$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class MacmicTarget {
+  [StructLayout(LayoutKind.Sequential)]
+  private struct Info { public uint size, flags; public IntPtr active, focus, capture, menu, move, caret; public int left, top, right, bottom; }
+  [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, IntPtr unused);
+  [DllImport("user32.dll")] private static extern bool GetGUIThreadInfo(uint thread, ref Info info);
+  public static bool Matches(long foreground, long focus) {
+    IntPtr current = GetForegroundWindow();
+    if (current.ToInt64() != foreground) return false;
+    Info info = new Info { size = (uint)Marshal.SizeOf(typeof(Info)) };
+    return GetGUIThreadInfo(GetWindowThreadProcessId(current, IntPtr.Zero), ref info) && info.focus.ToInt64() == focus;
+  }
+}
+'@
+if (-not [MacmicTarget]::Matches(${match[1]}, ${match[2]})) { exit 2 }
+[System.Windows.Forms.SendKeys]::SendWait("^v")`;
+    clipboard.writeText(text);
+    let pasted = false;
+    try {
+      pasted = await new Promise(resolve => {
+        const child = spawn('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command],
+          { windowsHide: true, stdio: 'ignore', signal });
+        const timer = setTimeout(() => { child.kill(); resolve(false); }, 5000);
+        const finish = success => { clearTimeout(timer); resolve(success); };
+        child.once('error', () => finish(false));
+        child.once('close', code => finish(code === 0));
+      });
+      if (pasted) await new Promise(resolve => setTimeout(resolve, 220));
+    } finally {
+      if (clipboard.readText() === text) clipboard.write(original);
+    }
+    return pasted ? text.length : 0;
+  }
+
   async pasteLinux(originalClipboard) {
     return new Promise((resolve, reject) => {
       const pasteProcess = spawn("xdotool", ["key", "ctrl+v"]);

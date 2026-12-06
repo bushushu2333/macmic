@@ -1,5 +1,5 @@
-// Bare left/right Alt taps for Windows. No key contents are retained or logged.
-// Normal chords pass through. Only a completed bare tap gets a menu-mask release.
+// Bare right Ctrl taps for Windows. Key contents are never retained or logged.
+// The hook passes every key event through, including normal Ctrl chords.
 using System;
 using System.Collections.Concurrent;
 using System.Diagnostics;
@@ -7,15 +7,15 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 
-internal sealed class AltGesture
+internal sealed class RightCtrlGesture
 {
-    internal const int LeftAlt = 0xA4, RightAlt = 0xA5;
+    internal const int RightCtrl = 0xA3;
     private int candidate;
     private long pressedAt;
     private bool eligible;
     private readonly bool[] held = new bool[256];
 
-    internal static bool IsAlt(int key) { return key == LeftAlt || key == RightAlt; }
+    internal static bool IsTriggerKey(int key) { return key == RightCtrl; }
     internal bool HasCandidate { get { return candidate != 0; } }
     internal void Interrupt() { eligible = false; }
     internal void Reset()
@@ -33,7 +33,7 @@ internal sealed class AltGesture
         if (injected) { Interrupt(); return false; }
         bool repeat = down && held[key];
         held[key] = down;
-        if (!IsAlt(key)) { if (down) Interrupt(); return false; }
+        if (!IsTriggerKey(key)) { if (down) Interrupt(); return false; }
         if (down)
         {
             if (candidate != 0 || repeat) { Interrupt(); return false; }
@@ -52,14 +52,12 @@ internal sealed class AltGesture
     }
 }
 
-internal static class AltTap
+internal static class RightCtrlTap
 {
     private const int KeyboardHook = 13, MouseHook = 14;
     private const int KeyDown = 0x100, KeyUp = 0x101, SysKeyDown = 0x104, SysKeyUp = 0x105;
     private const uint Injected = 0x10, LowerIntegrityInjected = 0x02;
-    private const uint InputKeyboard = 1, ExtendedKey = 1, KeyUpFlag = 2;
-    private static readonly UIntPtr Marker = new UIntPtr(0x4D4D414C);
-    private static readonly AltGesture Gesture = new AltGesture();
+    private static readonly RightCtrlGesture Gesture = new RightCtrlGesture();
     private static readonly Stopwatch Clock = Stopwatch.StartNew();
     private static readonly ConcurrentQueue<string> Output = new ConcurrentQueue<string>();
     private static readonly AutoResetEvent OutputReady = new AutoResetEvent(false);
@@ -69,6 +67,7 @@ internal static class AltTap
     private static volatile bool stopping;
     private static int queuedOutput;
     private static Process parent;
+    private static LiveInput liveInput;
     private static long lastHeartbeat;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -77,19 +76,6 @@ internal static class AltTap
         internal uint key, scan, flags, time;
         internal UIntPtr extra;
     }
-    [StructLayout(LayoutKind.Sequential)]
-    internal struct KeyboardInput
-    {
-        internal ushort key, scan;
-        internal uint flags, time;
-        internal UIntPtr extra;
-    }
-    // INPUT's union includes MOUSEINPUT, whose size is 32 bytes on x64.
-    [StructLayout(LayoutKind.Explicit, Size = 32)]
-    internal struct InputUnion { [FieldOffset(0)] internal KeyboardInput keyboard; }
-    [StructLayout(LayoutKind.Sequential)]
-    internal struct Input { internal uint type; internal InputUnion data; }
-
     private delegate IntPtr HookProc(int code, IntPtr message, IntPtr data);
     [DllImport("user32.dll", SetLastError = true)]
     private static extern IntPtr SetWindowsHookEx(int kind, HookProc callback, IntPtr module, uint thread);
@@ -101,8 +87,6 @@ internal static class AltTap
     private static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern uint SendInput(uint count, Input[] inputs, int size);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr GetModuleHandle(string name);
 
@@ -137,48 +121,12 @@ internal static class AltTap
         catch { Environment.Exit(0); } // Parent's pipe is closed; do not remain resident.
     }
 
-    private static bool OtherKeyHeld(int alt)
+    private static bool OtherKeyHeld(int triggerKey)
     {
         for (int key = 1; key < 256; key++)
         {
-            if (key == alt || key == 0x12) continue; // generic VK_MENU aliases the current Alt
+            if (key == triggerKey || key == 0x11) continue; // generic VK_CONTROL aliases the current Ctrl
             if ((GetAsyncKeyState(key) & 0x8000) != 0) return true;
-        }
-        return false;
-    }
-
-    internal static Input[] MenuMaskInputs(int alt)
-    {
-        // Ctrl prevents the bare Alt release from entering the foreground menu.
-        // Pair every injected key; never swallow Alt-up while leaving Alt held.
-        return new Input[] {
-            MakeInput(0xA2, 0),
-            MakeInput((ushort)alt, KeyUpFlag | (alt == AltGesture.RightAlt ? ExtendedKey : 0)),
-            MakeInput(0xA2, KeyUpFlag)
-        };
-    }
-
-    private static Input MakeInput(ushort key, uint flags)
-    {
-        Input input = new Input();
-        input.type = InputKeyboard;
-        input.data.keyboard.key = key;
-        input.data.keyboard.flags = flags;
-        input.data.keyboard.extra = Marker;
-        return input;
-    }
-
-    private static bool MaskMenuRelease(int alt)
-    {
-        Input[] inputs = MenuMaskInputs(alt);
-        uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input)));
-        if (sent == inputs.Length) return true;
-        // A zero return (including UIPI denial) must leave the physical Alt-up
-        // untouched. If only part was accepted, also release our temporary Ctrl.
-        if (sent != 0)
-        {
-            Input[] cleanup = new Input[] { MakeInput(0xA2, KeyUpFlag) };
-            SendInput(1, cleanup, Marshal.SizeOf(typeof(Input)));
         }
         return false;
     }
@@ -192,20 +140,16 @@ internal static class AltTap
             if (down || kind == KeyUp || kind == SysKeyUp)
             {
                 KeyboardData info = (KeyboardData)Marshal.PtrToStructure(data, typeof(KeyboardData));
-                if (info.extra == Marker && (info.flags & Injected) != 0)
-                    return CallNextHookEx(keyboard, code, message, data);
                 int key = (int)info.key;
-                if (key == 0x12) key = (info.flags & 1) != 0 ? AltGesture.RightAlt : AltGesture.LeftAlt;
+                if (key == 0x11) key = (info.flags & 1) != 0 ? RightCtrlGesture.RightCtrl : 0xA2;
                 bool injected = (info.flags & (Injected | LowerIntegrityInjected)) != 0;
-                bool alt = AltGesture.IsAlt(key);
-                if (alt && down && !Gesture.HasCandidate) pressedWindow = GetForegroundWindow();
+                bool triggerKey = RightCtrlGesture.IsTriggerKey(key);
+                if (down && !injected && !triggerKey && liveInput != null) liveInput.Interrupt();
+                if (triggerKey && down && !Gesture.HasCandidate) pressedWindow = GetForegroundWindow();
                 if (Gesture.HasCandidate && pressedWindow != GetForegroundWindow()) Gesture.Interrupt();
-                bool otherHeld = alt && OtherKeyHeld(key);
-                if (Gesture.Key(key, down, injected, otherHeld, Clock.ElapsedMilliseconds) && MaskMenuRelease(key))
-                {
+                bool otherHeld = triggerKey && OtherKeyHeld(key);
+                if (Gesture.Key(key, down, injected, otherHeld, Clock.ElapsedMilliseconds))
                     Emit("{\"type\":\"trigger\"}");
-                    return new IntPtr(1);
-                }
             }
         }
         return CallNextHookEx(keyboard, code, message, data);
@@ -217,7 +161,11 @@ internal static class AltTap
         {
             int kind = message.ToInt32();
             if (kind == 0x201 || kind == 0x204 || kind == 0x207 || kind == 0x20B ||
-                kind == 0x20A || kind == 0x20E) Gesture.Interrupt();
+                kind == 0x20A || kind == 0x20E)
+            {
+                Gesture.Interrupt();
+                if (liveInput != null) liveInput.Click(data);
+            }
         }
         return CallNextHookEx(mouse, code, message, data);
     }
@@ -226,9 +174,12 @@ internal static class AltTap
     {
         IntPtr module = GetModuleHandle(null);
         IntPtr nextKeyboard = SetWindowsHookEx(KeyboardHook, KeyboardCallback, module, 0);
+        int keyboardError = nextKeyboard == IntPtr.Zero ? Marshal.GetLastWin32Error() : 0;
         IntPtr nextMouse = SetWindowsHookEx(MouseHook, MouseCallback, module, 0);
+        int mouseError = nextMouse == IntPtr.Zero ? Marshal.GetLastWin32Error() : 0;
         if (nextKeyboard == IntPtr.Zero || nextMouse == IntPtr.Zero)
         {
+            Console.Error.WriteLine("Could not install Windows input hooks: " + keyboardError + ", " + mouseError);
             if (nextKeyboard != IntPtr.Zero) UnhookWindowsHookEx(nextKeyboard);
             if (nextMouse != IntPtr.Zero) UnhookWindowsHookEx(nextMouse);
             return false;
@@ -255,10 +206,11 @@ internal static class AltTap
         if (args.Length != 2 || args[0] != "--parent-pid" || !Int32.TryParse(args[1], out parentId) || parentId <= 0)
             return 2;
         try { parent = Process.GetProcessById(parentId); }
-        catch { return 2; }
+        catch (ArgumentException) { Console.Error.WriteLine("Shortcut parent process not found"); return 2; }
         Thread writer = new Thread(WriteOutput); writer.IsBackground = true; writer.Start();
         bool ready = ParentAlive() && InstallHooks();
-        Emit(ready ? "{\"type\":\"status\",\"ready\":true}" : "{\"type\":\"status\",\"ready\":false}");
+        if (ready) liveInput = new LiveInput(parentId, Emit);
+        Emit(ready ? "{\"type\":\"status\",\"ready\":true,\"liveInput\":true}" : "{\"type\":\"status\",\"ready\":false}");
         if (!ready) { stopping = true; OutputReady.Set(); writer.Join(1000); return 2; }
         using (System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer())
         {
@@ -271,16 +223,16 @@ internal static class AltTap
                 lastHeartbeat = now;
                 // Windows can silently remove timed-out LL hooks. Reinstall only
                 // between gestures; keep all hook callbacks free of pipe/file IO.
-                bool altHeld = (GetAsyncKeyState(AltGesture.LeftAlt) & 0x8000) != 0 ||
-                    (GetAsyncKeyState(AltGesture.RightAlt) & 0x8000) != 0;
-                bool healthy = altHeld ? keyboard != IntPtr.Zero && mouse != IntPtr.Zero : InstallHooks();
-                Emit(healthy ? "{\"type\":\"status\",\"ready\":true}" : "{\"type\":\"status\",\"ready\":false}");
+                bool ctrlHeld = (GetAsyncKeyState(RightCtrlGesture.RightCtrl) & 0x8000) != 0;
+                bool healthy = ctrlHeld ? keyboard != IntPtr.Zero && mouse != IntPtr.Zero : InstallHooks();
+                Emit(healthy ? "{\"type\":\"status\",\"ready\":true,\"liveInput\":true}" : "{\"type\":\"status\",\"ready\":false}");
                 if (!healthy) Application.ExitThread();
             };
             timer.Start();
             Application.Run();
         }
         UnhookWindowsHookEx(keyboard); UnhookWindowsHookEx(mouse);
+        liveInput.Dispose();
         parent.Dispose();
         stopping = true; OutputReady.Set(); writer.Join(1000);
         return 0;
@@ -295,48 +247,46 @@ internal static class AltTap
     {
         try
         {
-            foreach (int alt in new int[] { AltGesture.LeftAlt, AltGesture.RightAlt })
+            foreach (int ctrl in new int[] { RightCtrlGesture.RightCtrl })
             {
-                AltGesture g = new AltGesture();
-                Check(!g.Key(alt, true, false, false, 10), "press does not trigger");
-                Check(g.Key(alt, false, false, false, 120), "either bare Alt triggers on release");
-                Check(!g.Key(alt, false, false, false, 130), "duplicate release");
-                g.Key(alt, true, false, false, 200);
-                g.Key(alt, true, false, false, 220);
-                Check(!g.Key(alt, false, false, false, 300), "key repeat");
-                foreach (int other in new int[] { 0x09, 0x73, 0xA2, 0xA0, 0x5B, 0x41, alt == 0xA4 ? 0xA5 : 0xA4 })
+                RightCtrlGesture g = new RightCtrlGesture();
+                Check(!g.Key(ctrl, true, false, false, 10), "press does not trigger");
+                Check(g.Key(ctrl, false, false, false, 120), "bare right Ctrl triggers on release");
+                Check(!g.Key(ctrl, false, false, false, 130), "duplicate release");
+                g.Key(ctrl, true, false, false, 200);
+                g.Key(ctrl, true, false, false, 220);
+                Check(!g.Key(ctrl, false, false, false, 300), "key repeat");
+                foreach (int other in new int[] { 0x09, 0x73, 0xA2, 0xA0, 0x5B, 0x41, 0xA4, 0xA5 })
                 {
-                    g.Reset(); g.Key(alt, true, false, false, 0);
+                    g.Reset(); g.Key(ctrl, true, false, false, 0);
                     g.Key(other, true, false, true, 20); g.Key(other, false, false, true, 30);
-                    Check(!g.Key(alt, false, false, false, 40), "Alt chord");
+                    Check(!g.Key(ctrl, false, false, false, 40), "Ctrl chord");
                     g.Reset(); g.Key(other, true, false, false, 0);
-                    g.Key(alt, true, false, true, 20); g.Key(other, false, false, true, 30);
-                    Check(!g.Key(alt, false, false, false, 40), "pre-held key including AltGr Ctrl");
+                    g.Key(ctrl, true, false, true, 20); g.Key(other, false, false, true, 30);
+                    Check(!g.Key(ctrl, false, false, false, 40), "pre-held key");
                 }
-                g.Reset(); g.Key(alt, true, false, false, 0);
-                Check(!g.Key(alt, false, false, false, 800), "long hold");
-                g.Reset(); g.Key(alt, true, false, false, 0); g.Interrupt();
-                Check(!g.Key(alt, false, false, false, 100), "mouse/focus interruption");
-                g.Reset(); g.Key(alt, true, true, false, 0);
-                Check(!g.Key(alt, false, true, false, 100), "synthetic Alt never triggers");
-                g.Reset(); g.Key(alt, true, false, false, 0); g.Key(0x41, true, true, false, 20);
-                Check(!g.Key(alt, false, false, false, 100), "injected intervening key");
-                g.Reset(); g.Key(alt, true, false, false, 100);
-                Check(!g.Key(alt, false, false, false, 50), "clock rollback");
-                g.Reset(); g.Key(alt, true, false, false, 0); g.Reset();
-                Check(!g.Key(alt, false, false, false, 100), "wake/reset release");
-                g.Reset(); g.Key(alt, true, false, false, 0);
-                Check(!g.Key(alt, false, false, true, 100), "held key on release");
-                Input[] inputs = MenuMaskInputs(alt);
-                Check(inputs.Length == 3 && inputs[0].data.keyboard.key == 0xA2 &&
-                    inputs[0].data.keyboard.flags == 0 && inputs[1].data.keyboard.key == alt &&
-                    (inputs[1].data.keyboard.flags & KeyUpFlag) != 0 &&
-                    ((inputs[1].data.keyboard.flags & ExtendedKey) != 0) == (alt == AltGesture.RightAlt) &&
-                    inputs[2].data.keyboard.key == 0xA2 && inputs[2].data.keyboard.flags == KeyUpFlag,
-                    "paired menu mask and side-correct Alt release");
+                g.Reset(); g.Key(ctrl, true, false, false, 0);
+                Check(!g.Key(ctrl, false, false, false, 800), "long hold");
+                g.Reset(); g.Key(ctrl, true, false, false, 0); g.Interrupt();
+                Check(!g.Key(ctrl, false, false, false, 100), "mouse/focus interruption");
+                g.Reset(); g.Key(ctrl, true, true, false, 0);
+                Check(!g.Key(ctrl, false, true, false, 100), "synthetic Ctrl never triggers");
+                g.Reset(); g.Key(ctrl, true, false, false, 0); g.Key(0x41, true, true, false, 20);
+                Check(!g.Key(ctrl, false, false, false, 100), "injected intervening key");
+                g.Reset(); g.Key(ctrl, true, false, false, 100);
+                Check(!g.Key(ctrl, false, false, false, 50), "clock rollback");
+                g.Reset(); g.Key(ctrl, true, false, false, 0); g.Reset();
+                Check(!g.Key(ctrl, false, false, false, 100), "wake/reset release");
+                g.Reset(); g.Key(ctrl, true, false, false, 0);
+                Check(!g.Key(ctrl, false, false, true, 100), "held key on release");
             }
-            Check(IntPtr.Size == 8 && Marshal.SizeOf(typeof(Input)) == 40, "Windows x64 INPUT ABI");
-            Console.WriteLine("PASS: both Alt taps, chords/AltGr, repeats, holds, mouse/focus, injected input, reset and menu-mask pairing.");
+            foreach (int other in new int[] { 0xA2, 0xA4, 0xA5 })
+            {
+                RightCtrlGesture gesture = new RightCtrlGesture();
+                Check(!gesture.Key(other, true, false, false, 0), "other press");
+                Check(!gesture.Key(other, false, false, false, 80), "left Ctrl and both Alt keys are ignored");
+            }
+            Console.WriteLine("PASS: right Ctrl tap; Ctrl chords, repeats, holds, interrupted and injected input; no Alt trigger.");
             return 0;
         }
         catch (Exception error) { Console.Error.WriteLine(error.Message); return 1; }

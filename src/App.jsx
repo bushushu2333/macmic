@@ -5,7 +5,7 @@ import { useVoiceSession } from './hooks/useVoiceSession';
 import './voice.css';
 
 const isWindows = window.constants?.PLATFORM === 'win32';
-const shortcut = isWindows ? 'Alt' : '右 ⌘';
+const shortcut = isWindows ? '右 Ctrl' : '右 ⌘';
 const fallbackShortcut = isWindows ? 'Ctrl ⇧ Space' : '⌘ ⇧ Space';
 const trayName = isWindows ? '系统托盘' : '菜单栏';
 
@@ -52,7 +52,7 @@ function VoiceOverlay() {
   return <div className="voice-overlay">
     <div className={`voice-pill ${voice.state}`} role="status" aria-live="polite">
       {voice.state !== 'done' && <button className="pill-button" onClick={voice.cancel} title="取消 · Esc" aria-label="取消录音"><X size={17} /></button>}
-      {voice.state === 'recording' ? <><LiveWave analyser={voice.analyser} /><span className="voice-time">{String(Math.floor(seconds / 60)).padStart(2, '0')}:{String(seconds % 60).padStart(2, '0')}</span><button className="pill-button finish" onClick={voice.finish} title={`完成 · ${hint}`} aria-label="停止并输入"><Check size={18} /></button></>
+      {voice.state === 'recording' ? <>{voice.draft ? <span className="live-draft">{voice.draft.slice(-26)}</span> : <LiveWave analyser={voice.analyser} />}<span className="voice-time">{String(Math.floor(seconds / 60)).padStart(2, '0')}:{String(seconds % 60).padStart(2, '0')}</span><button className="pill-button finish" onClick={voice.finish} title={`完成 · ${hint}`} aria-label="停止听写"><Check size={18} /></button></>
         : <div className="pill-message">{busy ? <LoaderCircle size={17} className="spin" /> : voice.state === 'done' ? <CheckCheck size={18} /> : null}<span>{labels[voice.state] || voice.message}</span></div>}
       {voice.state === 'error' && <button className="pill-button" aria-label="打开麦麦面板" onClick={() => window.electronAPI.openControlPanel()}><ArrowUpRight size={17} /></button>}
     </div>
@@ -211,11 +211,11 @@ function Dashboard() {
       <header className="toolbar"><h1>{nav.find(item => item.key === tab).label}</h1><span className="toolbar-caption">{tab === 'home' ? '你的声音，即刻成文' : tab === 'words' ? `${words.length} 个专有词` : tab === 'history' ? '保存在这台设备上' : '按你的习惯'}</span></header>
       <div className={`page-content ${tab}`}>
       {tab === 'home' && <>
-        <section className="dictation-hero"><div className="mic-orb"><AudioLines size={38} strokeWidth={1.65} /></div><h2>想到，就说出来。</h2><p>在任意输入框，按一下开始，再按一下完成。</p><button className="shortcut-key" disabled={!ready} onClick={() => action(() => api.toggleVoice())} aria-label="开始听写"><span>{activeShortcut}</span><Mic size={17} /></button><div className="shortcut-caption">{ready ? '按快捷键，或点击上方按钮开始' : cloud ? '请先在设置中配置豆包语音' : '本地模型准备好后，即可开始听写'}</div></section>
+        <section className="dictation-hero"><div className="mic-orb"><AudioLines size={38} strokeWidth={1.65} /></div><h2>想到，就说出来。</h2><p>{cloud && readiness.liveInput && !polish ? '按一下开始，停顿时自动出字，再按一下结束。' : '在任意输入框，按一下开始，再按一下完成。'}</p><button className="shortcut-key" disabled={!ready} onClick={() => action(() => api.toggleVoice())} aria-label="开始听写"><span>{activeShortcut}</span><Mic size={17} /></button><div className="shortcut-caption">{ready ? '按快捷键，或点击上方按钮开始' : cloud ? '请先在设置中配置豆包语音' : '本地模型准备好后，即可开始听写'}</div></section>
         <div className="section-heading"><h2>准备就绪</h2><span>随时可以检查</span></div>
         <section className="group readiness-group" aria-label="听写准备状态">
           <SettingRow icon={Mic} title="麦克风" color="orange"><span className={micReady ? 'value good' : 'value'}>{microphoneLabel}</span>{!micReady && <button className="text-button" onClick={() => action(() => api.allowMicrophone())}>设置<ChevronRight size={13} /></button>}</SettingRow>
-          <SettingRow icon={Command} title="快捷键" color="purple"><span className={shortcutReady ? 'value good' : 'value'}>{nativeReady ? isWindows ? '左右 Alt 已连接' : '右 Command 已连接' : readiness.fallbackShortcut ? `${activeShortcut} 可用` : '等待连接'}</span><button className="icon-button" aria-label="检查快捷键设置" onClick={() => setTab('settings')}><ChevronRight size={15} /></button></SettingRow>
+          <SettingRow icon={Command} title="快捷键" color="purple"><span className={shortcutReady ? 'value good' : 'value'}>{nativeReady ? isWindows ? '右 Ctrl 已连接' : '右 Command 已连接' : readiness.fallbackShortcut ? `${activeShortcut} 可用` : '等待连接'}</span><button className="icon-button" aria-label="检查快捷键设置" onClick={() => setTab('settings')}><ChevronRight size={15} /></button></SettingRow>
           <SettingRow icon={cloud ? Cloud : Cpu} title={cloud ? "豆包语音" : "本地识别"} color="green"><span className={ready ? 'value good' : 'value'}>{cloud ? ready ? '已配置' : '待配置' : ready ? '已就绪' : status.error ? '需要检查' : '正在加载'}</span>{!ready && <button className="text-button" onClick={() => setTab('settings')}>查看<ChevronRight size={13} /></button>}</SettingRow>
         </section>
         <p className="quiet-note"><ShieldCheck size={14} /><span>{cloud ? '语音与词库发送至豆包识别' : '语音在本机识别 · 不上传录音'}{polish ? ' · 文字整理已开启' : ''}</span></p>
@@ -236,7 +236,7 @@ function Dashboard() {
       {tab === 'settings' && <div className="settings-stack">
         <section><div className="section-heading"><h2>日常使用</h2></div><div className="group">
           <SettingRow icon={Power} title="登录时启动" detail={`启动后安静地留在${trayName}`}><Toggle checked={!!readiness.login} onChange={toggleLogin} label="登录时启动" disabled={switchSaving} /></SettingRow>
-          <SettingRow icon={Command} color="purple" title={isWindows ? 'Alt 轻按' : '右 Command 轻按'} detail={nativeReady ? isWindows ? '左 Alt 或右 Alt，轻按开始，再按完成' : '已内置监听，无需其他辅助应用' : `尚未连接，可使用 ${fallbackShortcut}`}><button className="secondary" onClick={repair}>重新连接</button></SettingRow>
+          <SettingRow icon={Command} color="purple" title={isWindows ? '右 Ctrl 轻按' : '右 Command 轻按'} detail={nativeReady ? isWindows ? '轻按右 Ctrl 开始，再按结束' : '已内置监听，无需其他辅助应用' : `尚未连接，可使用 ${fallbackShortcut}`}><button className="secondary" onClick={repair}>重新连接</button></SettingRow>
           {!isWindows && !nativeReady && <div className="inline-help"><p>若重新连接后仍不可用，请在系统“输入监控”中允许麦麦，再重新连接。</p><button className="text-button" onClick={() => action(() => api.openInputPermissions())}>打开输入监控<ArrowUpRight size={13} /></button></div>}
           <SettingRow icon={ShieldCheck} color="green" title={isWindows ? '输入方式' : '自动输入权限'} detail={isWindows ? '识别完成后粘贴到当前光标处' : readiness.accessibility ? '辅助功能已允许' : '允许辅助功能，才能直接输入当前应用'}>{!isWindows && !readiness.accessibility ? <button className="secondary" onClick={() => action(() => api.openSystemPermissions())}>允许权限</button> : <Check size={17} className="good" />}</SettingRow>
         </div><p className="footnote">关闭窗口后，麦麦仍在{trayName}运行。Esc 可取消听写。</p></section>

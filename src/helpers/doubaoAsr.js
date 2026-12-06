@@ -95,6 +95,20 @@ function requestPayload(hotwords) {
   return { user: { uid: 'macmic' }, audio: { format: 'pcm', rate: 16000, bits: 16, channel: 1 }, request };
 }
 
+function streamingProgress(result) {
+  const text = result.text.trimStart();
+  let confirmedEnd = 0;
+  for (const utterance of Array.isArray(result.utterances) ? result.utterances : []) {
+    if (!utterance?.definite || typeof utterance.text !== 'string') break;
+    const phrase = utterance.text.trim();
+    const start = text.indexOf(phrase, confirmedEnd);
+    // Only use confirmed utterances that match the cumulative result in order.
+    if (!phrase || start < 0 || text.slice(confirmedEnd, start).trim()) break;
+    confirmedEnd = start + phrase.length;
+  }
+  return { confirmed: text.slice(0, confirmedEnd), draft: text.slice(confirmedEnd).trimStart() };
+}
+
 class DoubaoAsr {
   constructor({ getConfig, logger, WebSocketClass, timeoutMs = {} }) {
     this.getConfig = getConfig;
@@ -104,11 +118,11 @@ class DoubaoAsr {
     this.session = null;
   }
 
-  start(sessionId) {
+  start(sessionId, onProgress) {
     if (typeof sessionId !== 'string' || !sessionId || sessionId.length > 200) return Promise.reject(asrError('SESSION'));
     if (this.session?.id === sessionId && !this.session.settled) return this.session.connected.promise;
     this.close();
-    const session = { id: sessionId, connected: deferred(), result: deferred(),
+    const session = { id: sessionId, connected: deferred(), result: deferred(), onProgress,
       socket: null, queue: [], queuedAudioBytes: 0, pending: Buffer.alloc(0), audioBytes: 0,
       text: '', sending: false, requestSent: false, finishing: false, settled: false, timers: {} };
     this.session = session;
@@ -147,7 +161,12 @@ class DoubaoAsr {
         if (![undefined, 0, 1000, 20000000].includes(response.value.code)) return this._fail(session, 'PROVIDER');
         let result = response.value.result;
         if (Array.isArray(result)) result = result[result.length - 1];
-        if (typeof result?.text === 'string') session.text = result.text;
+        if (typeof result?.text === 'string') {
+          session.text = result.text;
+          if (!response.final && session.onProgress) {
+            try { session.onProgress(streamingProgress(result)); } catch { /* Rendering must not interrupt recognition. */ }
+          }
+        }
         if (!response.final) return;
         if (!session.finishing || !session.finalSent) return this._fail(session, 'PROTOCOL');
         const text = session.text.trim();
