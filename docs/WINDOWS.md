@@ -11,7 +11,7 @@ Windows 版共用 Mac 版的页面、真实声音波形和录音流程，使用 
 
 ## 安装
 
-从 [Releases](https://github.com/bushushu2333/macmic/releases) 下载最新版 Windows x64 安装包。更新会保留 `%APPDATA%\macmic` 下的词库和历史。
+下载 `macmic-*-windows-x64-setup.exe` 并安装。更新会保留 `%APPDATA%\macmic` 下的词库和历史。安装包未使用商业代码签名证书，Windows 可能提示未知发布者。下载后可以用同页的 `SHA256SUMS.txt` 核对文件。[下载最新版 Windows x64 安装包](https://github.com/bushushu2333/macmic/releases/latest)
 
 ### 使用豆包语音
 
@@ -25,22 +25,21 @@ Windows 版共用 Mac 版的页面、真实声音波形和录音流程，使用 
 
 ### 使用本地模型
 
-1. 从 [Releases](https://github.com/bushushu2333/macmic/releases) 下载 `macmic-0.3.1-windows-x64-setup.exe` 并安装。安装包未使用商业代码签名证书，Windows 可能提示未知发布者；只使用本仓库发布的文件并核对 SHA-256。
-2. 同页下载 `macmic-windows-model-setup.zip`，解压到一个文件夹。
-3. 在 PowerShell 安装 uv，然后**新开一个 PowerShell 窗口**，让 PATH 生效：
+1. 安装麦麦。在安装目录内找到 `resources\setup` 文件夹，它包含本地模型安装脚本。
+2. 在 PowerShell 安装 uv，然后**新开一个 PowerShell 窗口**，让 PATH 生效：
 
    ```powershell
    winget install --id astral-sh.uv -e
    ```
 
-4. 进入刚才解压的文件夹，执行：
+3. 进入 `resources\setup` 文件夹，执行：
 
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File .\Setup-Model.ps1
    ```
 
    该参数只对这次脚本进程生效，不更改系统执行策略。脚本创建 Python 3.11 环境、安装锁定的依赖并下载固定 revision 模型。中途断网可重新运行；不要同时录音或运行两个安装脚本。
-5. 打开麦麦，在“设置”选择本地识别并点“重启模型”，等待“本地模型已就绪”。允许 Windows 设置中的麦克风及“让桌面应用访问麦克风”。
+4. 打开麦麦，在“设置”选择本地识别并点“重启模型”，等待“本地模型已就绪”。允许 Windows 设置中的麦克风及“让桌面应用访问麦克风”。
 
 Python、模型与数据保存在 `%APPDATA%\macmic\`。更换安装路径不会删除词库和历史。安装目录的 `resources\setup\` 也包含相同准备脚本。
 

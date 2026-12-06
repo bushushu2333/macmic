@@ -1,6 +1,6 @@
 {
   "name": "macmic",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "麦麦 macmic — Voice input for macOS and Windows, with local Qwen3-ASR and optional Doubao streaming.",
   "main": "main.js",
   "private": true,

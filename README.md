@@ -33,7 +33,7 @@
 | macOS 14+ / Apple Silicon | MLX · 8-bit · Apple GPU | [Mac 安装说明](docs/MACOS.md) |
 | Windows 10/11 x64 | PyTorch · CPU；可选 NVIDIA CUDA | [Windows 安装说明](docs/WINDOWS.md) |
 
-两端共用页面、波形、词库和录音流程。Windows 安装包在 [Releases](https://github.com/bushushu2333/macmic/releases)；本地模式需要另行安装模型，豆包模式只需填写凭据。
+两端共用页面、波形、词库和录音流程。豆包模式只需填写凭据，本地模式需要另行安装模型。[下载最新版 Windows 安装包](https://github.com/bushushu2333/macmic/releases/latest)
 
 ## 豆包语音配置
 
