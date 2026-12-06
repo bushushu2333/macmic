@@ -53,8 +53,8 @@ function harness(options = {}) {
     logger: { warn: (...args) => logs.push(args) }, ...options });
   return { client, logs };
 }
-async function opened(client, id = 'test') {
-  const ready = client.start(id);
+async function opened(client, id = 'test', onProgress) {
+  const ready = client.start(id, onProgress);
   await tick();
   const socket = FakeSocket.instances.at(-1);
   socket.open(); await ready;
@@ -62,6 +62,23 @@ async function opened(client, id = 'test') {
 }
 
 async function main() {
+  const progress = [];
+  const streaming = harness();
+  const progressSocket = await opened(streaming.client, 'live-progress', value => progress.push(value));
+  progressSocket.receive(response({ result: { text: '第一句。第二', utterances: [
+    { text: '第一句。', definite: true },
+    { text: '第二', definite: false },
+  ] } }));
+  progressSocket.receive(response({ result: { text: '第一句。第二句', utterances: [
+    { text: '第一句。', definite: true },
+    { text: '第二句', definite: false },
+  ] } }));
+  assert.deepEqual(progress, [
+    { confirmed: '第一句。', draft: '第二' },
+    { confirmed: '第一句。', draft: '第二句' },
+  ]);
+  streaming.client.cancel('live-progress');
+
   // Protocol bounds, both compression types and negative-sequence termination.
   for (const gzip of [false, true]) {
     const packet = response({ result: { text: '示例内容' } }, { gzip, flags: 3, sequence: -12 });

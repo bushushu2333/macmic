@@ -20,6 +20,11 @@ class IPCHandlers {
 
   setupHandlers() {
     const { ASR_KEYS } = require('./asrManager');
+    const cancelLiveInput = id => {
+      if (!this.liveDictation || this.liveDictation.id !== id) return;
+      this.liveDictation.cancel();
+      this.liveDictation = null;
+    };
     const safeSettings = () => {
       const values = this.databaseManager.getAllSettings();
       delete values.doubao_api_key;
@@ -39,6 +44,7 @@ class IPCHandlers {
       if (this.streamSender !== event.sender) {
         this.streamSender = event.sender;
         const cancel = () => {
+          if (this.liveDictation) cancelLiveInput(this.liveDictation.id);
           if (this.funasrManager.activeSession) this.funasrManager.cancelStream(this.funasrManager.activeSession);
           this.voiceState = 'idle';
           this.hotkeyManager.setRecordingState(false);
@@ -48,8 +54,28 @@ class IPCHandlers {
         event.sender.once('destroyed', cancel);
         event.sender.on('render-process-gone', cancel);
       }
-      try { return await this.funasrManager.startStream(id); }
-      catch (error) { return { success: false, error: error.message }; }
+      try {
+        const stream = this.funasrManager.startStream(id, progress => {
+          const live = this.liveDictation;
+          if (live?.id !== id || event.sender.isDestroyed?.()) return;
+          live.append(progress.confirmed);
+          event.sender.send('asr-stream-progress', { id, draft: progress.draft });
+        });
+        if (this.funasrManager.activeSession === id && this.nativeShortcut?.supportsLiveInput?.()
+          && !this.databaseManager.getSetting('enable_ai_optimization', false) && !this.liveDictation) {
+          const LiveDictation = require('./liveDictation');
+          const native = this.nativeShortcut;
+          this.liveDictation = new LiveDictation({
+            liveInput: (command, session, text, signal) => command === 'write'
+              ? this.clipboardManager.pasteLiveWindows(text, () => native.liveInput('target', session), signal).catch(() => 0)
+              : native.liveInput(command, session),
+          }, id);
+        }
+        return await stream;
+      } catch (error) {
+        cancelLiveInput(id);
+        return { success: false, error: error.message };
+      }
     });
     ipcMain.on('asr-stream-audio', (event, id, pcm) => {
       if (event.sender !== this.windowManager.mainWindow?.webContents) return;
@@ -59,17 +85,25 @@ class IPCHandlers {
     });
     ipcMain.handle('finish-asr-stream', async (event, id) => {
       requireVoiceWindow(event);
-      try { return await this.funasrManager.finishStream(id); }
-      catch (error) { return { success: false, error: error.message }; }
+      const live = this.liveDictation?.id === id ? this.liveDictation : null;
+      try {
+        const result = await this.funasrManager.finishStream(id);
+        if (live && result.success) result.liveInput = await live.finish(result.text.trim());
+        return result;
+      } catch (error) {
+        return { success: false, error: error.message };
+      } finally { cancelLiveInput(id); }
     });
     ipcMain.handle('cancel-asr-stream', (event, id) => {
       requireVoiceWindow(event);
+      cancelLiveInput(id);
       return this.funasrManager.cancelStream(id);
     });
     ipcMain.handle('get-readiness', () => ({
       microphone: systemPreferences.getMediaAccessStatus('microphone'),
       accessibility: process.platform !== 'darwin' || systemPreferences.isTrustedAccessibilityClient(false),
       nativeShortcut: this.nativeShortcut?.isReady() || false,
+      liveInput: this.nativeShortcut?.supportsLiveInput?.() === true,
       fallbackShortcut: globalShortcut.isRegistered('CommandOrControl+Shift+Space'),
       login: app.getLoginItemSettings().openAtLogin,
     }));

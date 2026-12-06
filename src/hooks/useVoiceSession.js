@@ -26,6 +26,7 @@ export function useVoiceSession() {
   const [state, setState] = useState('idle');
   const [message, setMessage] = useState('');
   const [started, setStarted] = useState(0);
+  const [draft, setDraft] = useState('');
   const phase = useRef('idle');
   const session = useRef(null);
   const generation = useRef(0);
@@ -35,6 +36,7 @@ export function useVoiceSession() {
 
   const transition = useCallback((next, text = '') => {
     phase.current = next; setState(next); setMessage(text);
+    if (next !== 'recording') setDraft('');
     api?.voiceUIState(next).catch(() => {});
   }, [api]);
   const release = useCallback((item) => {
@@ -72,7 +74,7 @@ export function useVoiceSession() {
     if (!raw) { transition('error', '没有听到内容，再试一次吧'); return; }
     let text = raw;
     let fallback = false;
-    const polish = await api.getSetting('enable_ai_optimization', false);
+    const polish = !result.liveInput && await api.getSetting('enable_ai_optimization', false);
     if (!current()) return;
     if (polish) {
       transition('polishing');
@@ -86,6 +88,15 @@ export function useVoiceSession() {
     await api.saveTranscription({ text, raw_text: raw, processed_text: text,
       language: result.language, duration: result.duration, file_size: fileSize });
     if (!current()) return;
+    if (result.liveInput) {
+      if (!result.liveInput.complete) {
+        transition('error', '输入位置已变化 · 完整文字在记录里');
+        return;
+      }
+      transition('done', '已输入');
+      timer.current = setTimeout(() => { if (current()) transition('idle'); }, 1100);
+      return;
+    }
     transition('inserting');
     try {
       await api.pasteText(text);
@@ -243,6 +254,9 @@ export function useVoiceSession() {
       || !['starting', 'recording', 'recognizing'].includes(phase.current)) return;
     failed(item, new Error(error || '豆包语音连接已中断，请重试'));
   }), [api, failed]);
+  useEffect(() => api?.onAsrStreamProgress?.(({ id, draft: preview }) => {
+    if (session.current?.streamId === id && phase.current === 'recording') setDraft(preview);
+  }), [api]);
   useEffect(() => () => {
     generation.current++; clearTimeout(timer.current);
     const item = session.current;
@@ -250,5 +264,5 @@ export function useVoiceSession() {
     if (item?.recorder?.state === 'recording') item.recorder.stop();
     release(item);
   }, [abortCloud, release]);
-  return { state, message, analyser, started, cancel, finish };
+  return { state, message, analyser, started, draft, cancel, finish };
 }
